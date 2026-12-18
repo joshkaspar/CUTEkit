@@ -1,59 +1,89 @@
 # CUTEkit
-A bootstrap script that turns a fresh Ubuntu 24.04 server into a persistent, browser-accessible terminal workbench. It uses a single YAML file to describe what to install, then generates the files needed to build that environment, using APT, MISE, and curl.
 
-## Usage
+CUTEkit turns a fresh Ubuntu 24.04 server into a ready-to-use terminal workstation you can reach by SSH or in a browser, kept up to date from one YAML file.
 
-### 1. Download the files
 ```bash
-curl -L https://github.com/joshkaspar/CUTEkit/archive/refs/heads/main.tar.gz | tar -xz
-cd CUTEkit-main
+$ python3 cutekit.py generate
+Reading: 1-config.yaml
+...
+Wrote: mise.toml (12 tools)
+Wrote: 3-setup.sh (2 custom repos, 22 apt packages, 0 curl installers)
+Wrote: .zshrc.setup (6 tools)
+Wrote: 4-post-install-steps.md (5 tools)
+Wrote: tool-reference.md (19 tools with notes)
+Wrote: 99-lock-doors.sh
+
+Files generated. Next: bash 3-setup.sh
 ```
 
-### 2. Customize installed services and tools (optional)
-Open `1-config.yaml` and uncomment or add any tools you want. The config is the single source of truth and is used to generate all other files. The config file is commented and explains most options.
+## Limits
 
-Example:
-```yaml
-  - name: mise					# REQUIRED  human-friendly label (used in headings and messages only)
-    backend: apt				# REQUIRED for apt - how the tool is installed
-    package: mise				# REQUIRED for apt - exact apt package name
-    installed_check: "mise ls"  # optional  bash expression; setup is skipped if it exits 0
-    custom_setup: |				# optional  runs before apt-get install
-      install -dm 755 /etc/apt/keyrings
-      curl -fsSL https://mise.jdx.dev/gpg-key.pub | tee /etc/apt/keyrings/mise-archive-keyring.asc 1> /dev/null
-      echo "deb [signed-by=/etc/apt/keyrings/mise-archive-keyring.asc] https://mise.jdx.dev/deb stable main" | tee /etc/apt/sources.list.d/mise.list
-    shell_setup:				# optional  list of lines written to .zshrc.setup
-      - 'eval "$(mise activate zsh)"'
-    reference:					# optional  list of background notes written to tool-reference.md
-      - Installed via the official mise apt repo, not the Ubuntu default
-      - Must be installed before any mise-managed tools are set up
-      - 'For login shells (e.g. SSH sessions), add to ~/.zprofile: eval "$(mise activate zsh --shims)"'
-```
-
-#### Default install
-- **zsh** — shell
-- **zellij** — terminal multiplexer with a built-in web server
-- **mise** — runtime and tool version manager (Node, Rust, and CLI tools)
-- **atuin**, **fzf**, **navi**, **zoxide** — shell productivity tools
-- **gh**, **lazygit**, **git-delta** — git tooling
-- **glow**, **micro**, **yazi**, **bat**, **btop**, **ripgrep**, **visidata** — TUI utilities
-
-### 3. Generate the files
-```bash
-python3 cutekit.py generate
-```
-This writes `3-setup.sh`, `~/.config/mise/config.toml`, `.zshrc.setup`, `4-post-install-steps.md`, and `tool-reference.md`.
-
-### 4. Run the setup script
-Run as root — it creates a non-root sudo user for you (you'll be prompted for a username and password) and copies root's SSH key over so you can log in as that user afterward.
-```bash
-sudo bash 3-setup.sh
-```
-
-### 5. Finish up
-Read `4-post-install-steps.md`. It covers shell config, enabling the Zellij web terminal, setting up your reverse proxy, and locking down SSH.
+- **Fresh Ubuntu 24.04 servers only.** Do not run CUTEkit on an existing server, a laptop, or another OS: it creates a sudo user, installs system packages, and `99-lock-doors.sh` disables root and password SSH logins.
+- **Not a dotfiles manager.** CUTEkit manages server-wide tools and setup, not your personal dotfiles.
 
 ## Requirements
-- Ubuntu 24.04
-- Root access (to create the sudo user) — the SSH key you'll log in with afterward must already be in root's `authorized_keys`; most cloud providers do this automatically when you provide a key at server creation
-- Python 3 and `python3-yaml` (`apt install python3-yaml`) to run the generator
+
+Run CUTEkit on the server you are setting up. You should be comfortable in a terminal and with SSH:
+
+- **Fresh Ubuntu 24.04 server:** `lsb_release -ds` prints `Ubuntu 24.04…`
+- **Root access with your SSH key installed:** `test -s /root/.ssh/authorized_keys && echo ok` prints `ok`
+- **Python 3, `python3-yaml`, and `curl`:** `python3 -c "import yaml" && curl --version | head -n1` succeeds
+  - If you see `No module named 'yaml'` or `curl: command not found`, run:
+    `apt-get update && apt-get install -y python3-yaml curl`
+
+## Setup
+
+1. Download and unpack CUTEkit on the server:
+   ```bash
+   curl -fsSL https://github.com/joshkaspar/CUTEkit/archive/refs/heads/main.tar.gz | tar -xz
+   cd CUTEkit-main
+   ```
+
+2. *(Optional)* To enable, disable, or add tools, edit `1-config.yaml` (see [Configuration](docs/configuration.md)).
+
+3. Generate the setup files:
+   ```bash
+   python3 cutekit.py generate
+   ```
+
+4. Run the generated setup script as root (prompts for a new non-root sudo username and password and copies root's SSH key):
+   ```bash
+   sudo bash 3-setup.sh
+   ```
+
+5. **Verify:** From your own computer, open a new SSH session as the new user:
+   ```bash
+   ssh <new-user>@<server-ip> 'mise --version && zellij --version'
+   ```
+   Both commands should print a version number. If `mise: command not found` appears, confirm `~/.zprofile` sources `~/.zshrc` and `~/.zshrc` runs `eval "$(mise activate zsh --shims)"`.
+
+6. To configure the Zellij web terminal (reverse proxy and login token), open `4-post-install-steps.md`. Once SSH login as your new user works, run `sudo bash 99-lock-doors.sh` to disable root and password SSH logins.
+
+## Commands
+
+| Command | Status | What it does |
+|---|---|---|
+| `python3 cutekit.py generate [config]` | Ready | Reads `1-config.yaml` (or `config`) and writes `3-setup.sh`, `mise.toml`, `.zshrc.setup`, `4-post-install-steps.md`, `tool-reference.md`, and `99-lock-doors.sh`. |
+| `python3 cutekit.py plan [config]` | Coming (issue #20) | Previews every step `install` will run without changing the server. |
+| `python3 cutekit.py install [config]` | Coming (issue #20) | Runs setup directly in Python without generating `3-setup.sh`. |
+| `python3 cutekit.py --help` | Ready | Prints usage and available commands. |
+
+## Docs
+
+- [Configuration](docs/configuration.md) — `1-config.yaml` schema, tool backends, and default toolset
+- [How CUTEkit works](docs/how-it-works.md) — what `3-setup.sh` and the other generated files do
+- [Troubleshooting](docs/troubleshooting.md) — common errors, validation warnings, and fixes
+
+## Status
+
+Active — moving from the generated `3-setup.sh` script to direct Python `plan` and `install` commands (issue #20).
+
+## Help
+
+- **Missing `yaml` module:** Install `python3-yaml` with `apt-get update && apt-get install -y python3-yaml`.
+- **Bugs:** Report bugs on [GitHub Issues](https://github.com/joshkaspar/CUTEkit/issues).
+- **Questions:** Open a question on [GitHub Issues](https://github.com/joshkaspar/CUTEkit/issues).
+
+## License
+
+[MIT](LICENSE)
